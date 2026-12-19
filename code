@@ -1,0 +1,680 @@
+// ==UserScript==
+// @name         Codeforces Focus Mode
+// @namespace    http://tampermonkey.net/
+// @version      1.7
+// @description  Hide all Codeforces UI except the problem statement, center the text, apply dark mode when toggled, and add a reliable quick C++ submit panel below the problem.
+// @match        https://codeforces.com/problemset/problem/*/*
+// @match        https://codeforces.com/contest/*/problem/*
+// @match        https://codeforces.com/gym/*/problem/*
+// @match        https://codeforces.com/group/*/contest/*/problem/*
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const STORAGE_KEY = 'cf_focus_mode_enabled';
+
+    const style = document.createElement('style');
+    style.textContent = `
+        #cf-focus-toggle-btn {
+            position: fixed;
+            top: 14px;
+            right: 16px;
+            z-index: 99999;
+            padding: 8px 14px;
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 13px;
+            font-weight: 600;
+            color: #ffffff;
+            background-color: #3b5998;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            cursor: pointer;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+            transition: background-color 0.15s ease, transform 0.1s ease;
+        }
+
+        #cf-focus-toggle-btn:hover {
+            background-color: #2d4373;
+        }
+
+        #cf-focus-toggle-btn:active {
+            transform: scale(0.97);
+        }
+
+        body.cf-focus-mode #cf-focus-toggle-btn {
+            color: #e4e6eb;
+            background-color: #25282c;
+            border-color: #3e4248;
+        }
+
+        body.cf-focus-mode #cf-focus-toggle-btn:hover {
+            background-color: #32363c;
+        }
+
+        /* Hide all Codeforces chrome except the problem statement and quick submit panel */
+        body.cf-focus-mode #header,
+        body.cf-focus-mode .menu-box,
+        body.cf-focus-mode #sidebar,
+        body.cf-focus-mode .second-level-menu,
+        body.cf-focus-mode #footer,
+        body.cf-focus-mode #pageContent > :not(.problemindexholder):not(#cf-quick-submit-panel),
+        body.cf-focus-mode .problemindexholder > :not(.ttypography) {
+            display: none !important;
+        }
+
+        /* Dark mode base & centered layout */
+        html:has(body.cf-focus-mode),
+        body.cf-focus-mode {
+            background: #141618 !important;
+            color: #e4e6eb !important;
+        }
+
+        body.cf-focus-mode #body {
+            max-width: none !important;
+            min-width: 0 !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: transparent !important;
+        }
+
+        body.cf-focus-mode #pageContent {
+            float: none !important;
+            width: 100% !important;
+            max-width: 820px !important;
+            margin: 0 auto !important;
+            padding: 48px 24px 80px !important;
+            box-sizing: border-box !important;
+            background: transparent !important;
+        }
+
+        body.cf-focus-mode .problemindexholder,
+        body.cf-focus-mode .problem-statement {
+            margin: 0 auto !important;
+            color: #e4e6eb !important;
+        }
+
+        body.cf-focus-mode .problem-statement {
+            font-size: 1.05em;
+            line-height: 1.65;
+        }
+
+        /* Invert math/constraint containers so black glyphs become pure white (#ffffff) */
+        body.cf-focus-mode .problem-statement .MathJax,
+        body.cf-focus-mode .problem-statement .MathJax_CHTML,
+        body.cf-focus-mode .problem-statement .MathJax_SVG,
+        body.cf-focus-mode .problem-statement mjx-container,
+        body.cf-focus-mode .problem-statement .tex-span {
+            color: #000000 !important;
+            filter: invert(1) !important;
+        }
+
+        body.cf-focus-mode .problem-statement .MathJax *,
+        body.cf-focus-mode .problem-statement .MathJax_CHTML *,
+        body.cf-focus-mode .problem-statement .MathJax_SVG *,
+        body.cf-focus-mode .problem-statement mjx-container *,
+        body.cf-focus-mode .problem-statement .tex-span * {
+            color: #000000 !important;
+        }
+
+        /* Headings, metadata, and links */
+        body.cf-focus-mode .problem-statement .header .title,
+        body.cf-focus-mode .problem-statement .section-title {
+            color: #ffffff !important;
+        }
+
+        body.cf-focus-mode .problem-statement .header .time-limit,
+        body.cf-focus-mode .problem-statement .header .memory-limit,
+        body.cf-focus-mode .problem-statement .header .input-file,
+        body.cf-focus-mode .problem-statement .header .output-file {
+            color: #a8b0ba !important;
+        }
+
+        body.cf-focus-mode .problem-statement .property-title {
+            color: #cfd5dc !important;
+        }
+
+        body.cf-focus-mode .problem-statement a {
+            color: #6ea8fe !important;
+        }
+
+        /* Inline code */
+        body.cf-focus-mode .problem-statement tt,
+        body.cf-focus-mode .problem-statement code,
+        body.cf-focus-mode .problem-statement .tex-font-style-tt {
+            background-color: #22262b !important;
+            color: #f0f2f5 !important;
+            padding: 1px 5px;
+            border-radius: 4px;
+        }
+
+        /* Sample input/output blocks */
+        body.cf-focus-mode .problem-statement .sample-test .input,
+        body.cf-focus-mode .problem-statement .sample-test .output {
+            border-color: #383c42 !important;
+            background-color: #1c1f23 !important;
+        }
+
+        body.cf-focus-mode .problem-statement .sample-test .title {
+            background-color: #24282d !important;
+            color: #f0f2f5 !important;
+            border-bottom-color: #383c42 !important;
+        }
+
+        body.cf-focus-mode .problem-statement .sample-test pre {
+            background-color: #1c1f23 !important;
+            color: #e4e6eb !important;
+        }
+
+        body.cf-focus-mode .problem-statement .sample-test .test-example-line-even {
+            background-color: #1c1f23 !important;
+        }
+
+        body.cf-focus-mode .problem-statement .sample-test .test-example-line-odd {
+            background-color: #23272c !important;
+        }
+
+        body.cf-focus-mode .problem-statement .input-output-copier {
+            background-color: #2c3138 !important;
+            color: #cfd5dc !important;
+            border-color: #444a52 !important;
+        }
+
+        body.cf-focus-mode .problem-statement .input-output-copier:hover {
+            background-color: #3a4049 !important;
+            color: #ffffff !important;
+        }
+
+        /* Tables & diagrams */
+        body.cf-focus-mode .problem-statement table,
+        body.cf-focus-mode .problem-statement th,
+        body.cf-focus-mode .problem-statement td {
+            border-color: #383c42 !important;
+            color: #e4e6eb !important;
+        }
+
+        /* Keep transparent-background problem diagrams legible */
+        body.cf-focus-mode .problem-statement img {
+            background-color: #ffffff;
+            padding: 6px;
+            border-radius: 6px;
+        }
+
+        /* Quick Submit Panel (Light Mode default) */
+        #cf-quick-submit-panel {
+            margin: 32px auto 0;
+            padding: 18px 20px;
+            max-width: 820px;
+            box-sizing: border-box;
+            background: #f8f9fa;
+            border: 1px solid #d0d7de;
+            border-radius: 8px;
+            font-family: system-ui, -apple-system, sans-serif;
+            color: #1f2328;
+        }
+
+        .cf-qs-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .cf-qs-title {
+            font-size: 15px;
+            font-weight: 700;
+            margin: 0;
+        }
+
+        .cf-qs-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            font-size: 12px;
+        }
+
+        .cf-qs-badge {
+            padding: 3px 8px;
+            border-radius: 999px;
+            background: #e8eef7;
+            color: #2d4373;
+            font-weight: 600;
+        }
+
+        #cf-qs-source {
+            width: 100%;
+            min-height: 220px;
+            padding: 12px;
+            box-sizing: border-box;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 13px;
+            line-height: 1.5;
+            border: 1px solid #c5cdd6;
+            border-radius: 6px;
+            background: #ffffff;
+            color: #1f2328;
+            resize: vertical;
+            tab-size: 4;
+        }
+
+        #cf-qs-source:focus {
+            outline: none;
+            border-color: #3b5998;
+            box-shadow: 0 0 0 2px rgba(59, 89, 152, 0.2);
+        }
+
+        .cf-qs-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        .cf-qs-file-wrap {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: #57606a;
+        }
+
+        #cf-qs-submit-btn {
+            padding: 8px 18px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #ffffff;
+            background-color: #3b5998;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background-color 0.15s ease, opacity 0.15s ease;
+        }
+
+        #cf-qs-submit-btn:hover:not(:disabled) {
+            background-color: #2d4373;
+        }
+
+        #cf-qs-submit-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        #cf-qs-status {
+            margin-top: 10px;
+            font-size: 13px;
+            line-height: 1.4;
+        }
+
+        #cf-qs-status.is-info {
+            color: #2d4373;
+        }
+
+        #cf-qs-status.is-error {
+            color: #cf222e;
+            font-weight: 600;
+        }
+
+        /* Quick Submit Panel (Focus / Dark Mode) */
+        body.cf-focus-mode #cf-quick-submit-panel {
+            background: #1c1f23;
+            border-color: #383c42;
+            color: #e4e6eb;
+        }
+
+        body.cf-focus-mode .cf-qs-badge {
+            background: #25282c;
+            color: #9ec5fe;
+            border: 1px solid #3e4248;
+        }
+
+        body.cf-focus-mode #cf-qs-source {
+            background: #141618;
+            border-color: #383c42;
+            color: #e4e6eb;
+        }
+
+        body.cf-focus-mode #cf-qs-source:focus {
+            border-color: #6ea8fe;
+            box-shadow: 0 0 0 2px rgba(110, 168, 254, 0.25);
+        }
+
+        body.cf-focus-mode .cf-qs-file-wrap {
+            color: #a8b0ba;
+        }
+
+        body.cf-focus-mode #cf-qs-submit-btn {
+            background-color: #3b82f6;
+        }
+
+        body.cf-focus-mode #cf-qs-submit-btn:hover:not(:disabled) {
+            background-color: #2563eb;
+        }
+
+        body.cf-focus-mode #cf-qs-status.is-info {
+            color: #9ec5fe;
+        }
+
+        body.cf-focus-mode #cf-qs-status.is-error {
+            color: #ff7b72;
+        }
+    `;
+    document.head.appendChild(style);
+
+    // Focus mode toggle button
+    const btn = document.createElement('button');
+    btn.id = 'cf-focus-toggle-btn';
+    btn.type = 'button';
+
+    function setFocusMode(enabled) {
+        document.body.classList.toggle('cf-focus-mode', enabled);
+        btn.textContent = enabled ? 'Exit Focus' : 'Focus Mode';
+        localStorage.setItem(STORAGE_KEY, String(enabled));
+    }
+
+    btn.addEventListener('click', () => {
+        const isEnabled = document.body.classList.contains('cf-focus-mode');
+        setFocusMode(!isEnabled);
+    });
+
+    document.body.appendChild(btn);
+
+    const savedState = localStorage.getItem(STORAGE_KEY) === 'true';
+    setFocusMode(savedState);
+
+    // --- Quick Submit C++ Feature ---
+    function parseProblemInfo() {
+        const path = window.location.pathname;
+        let match;
+
+        // /problemset/problem/{contestId}/{index}
+        match = path.match(/^\/problemset\/problem\/(\d+)\/([^/]+)/i);
+        if (match) {
+            const idx = decodeURIComponent(match[2]);
+            return {
+                mode: 'problemset',
+                contestId: match[1],
+                problemIndex: idx,
+                problemCode: match[1] + idx,
+                submitPageUrl: '/problemset/submit',
+                statusUrl: '/problemset/status?my=on'
+            };
+        }
+
+        // /group/{groupId}/contest/{contestId}/problem/{index}
+        match = path.match(/^\/group\/([^/]+)\/contest\/(\d+)\/problem\/([^/]+)/i);
+        if (match) {
+            const idx = decodeURIComponent(match[3]);
+            const base = `/group/${match[1]}/contest/${match[2]}`;
+            return {
+                mode: 'contest',
+                contestId: match[2],
+                problemIndex: idx,
+                problemCode: match[2] + idx,
+                submitPageUrl: `${base}/submit`,
+                statusUrl: `${base}/my`
+            };
+        }
+
+        // /contest/{contestId}/problem/{index} or /gym/{gymId}/problem/{index}
+        match = path.match(/^\/(contest|gym)\/(\d+)\/problem\/([^/]+)/i);
+        if (match) {
+            const idx = decodeURIComponent(match[3]);
+            const base = `/${match[1]}/${match[2]}`;
+            return {
+                mode: 'contest',
+                contestId: match[2],
+                problemIndex: idx,
+                problemCode: match[2] + idx,
+                submitPageUrl: `${base}/submit`,
+                statusUrl: `${base}/my`
+            };
+        }
+
+        return null;
+    }
+
+    function pickBestCppOption(selectEl) {
+        if (!selectEl) return null;
+        const options = Array.from(selectEl.options);
+        const priorities = [
+            /GNU\s*G\+\+\s*23/i,
+            /GNU\s*G\+\+\s*20/i,
+            /GNU\s*G\+\+\s*17/i,
+            /GNU\s*G\+\+/i,
+            /C\+\+\s*23/i,
+            /C\+\+\s*20/i,
+            /C\+\+\s*17/i,
+            /C\+\+/i
+        ];
+
+        for (const regex of priorities) {
+            const found = options.find(opt => regex.test(opt.textContent));
+            if (found) {
+                return { id: found.value, label: found.textContent.trim() };
+            }
+        }
+        return null;
+    }
+
+    function attachFileToInput(fileInput, code, fileName) {
+        const dt = new DataTransfer();
+        const file = new File([code], fileName || 'solution.cpp', { type: 'text/plain' });
+        dt.items.add(file);
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function createQuickSubmitPanel(info) {
+        const pageContent = document.getElementById('pageContent');
+        if (!pageContent || !info) return;
+
+        const panel = document.createElement('div');
+        panel.id = 'cf-quick-submit-panel';
+
+        panel.innerHTML = `
+            <div class="cf-qs-header">
+                <h3 class="cf-qs-title">Quick Submit</h3>
+                <div class="cf-qs-meta">
+                    <span class="cf-qs-badge">Soal: ${info.problemCode}</span>
+                    <span class="cf-qs-badge" id="cf-qs-lang-badge">C++ (Otomatis)</span>
+                </div>
+            </div>
+            <textarea id="cf-qs-source" spellcheck="false" placeholder="Tempel kode C++ kamu di sini... (Ctrl+Enter untuk submit)"></textarea>
+            <div class="cf-qs-actions">
+                <label class="cf-qs-file-wrap">
+                    <span>Atau pilih file:</span>
+                    <input type="file" id="cf-qs-file" accept=".cpp,.cc,.cxx,.c++,.txt">
+                </label>
+                <button type="button" id="cf-qs-submit-btn">Submit C++</button>
+            </div>
+            <div id="cf-qs-status"></div>
+        `;
+
+        pageContent.appendChild(panel);
+
+        const sourceEl = panel.querySelector('#cf-qs-source');
+        const fileEl = panel.querySelector('#cf-qs-file');
+        const submitBtn = panel.querySelector('#cf-qs-submit-btn');
+        const statusEl = panel.querySelector('#cf-qs-status');
+        const langBadge = panel.querySelector('#cf-qs-lang-badge');
+
+        let selectedFileName = 'solution.cpp';
+
+        function setStatus(text, type) {
+            statusEl.className = type || '';
+            statusEl.textContent = text;
+        }
+
+        // Support Tab indentation & Ctrl+Enter shortcut
+        sourceEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Tab') {
+                e.preventDefault();
+                const start = sourceEl.selectionStart;
+                const end = sourceEl.selectionEnd;
+                sourceEl.value = sourceEl.value.substring(0, start) + '    ' + sourceEl.value.substring(end);
+                sourceEl.selectionStart = sourceEl.selectionEnd = start + 4;
+            } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                submitBtn.click();
+            }
+        });
+
+        // Load chosen file into textarea so user can edit before submitting
+        fileEl.addEventListener('change', () => {
+            const file = fileEl.files && fileEl.files[0];
+            if (!file) return;
+            selectedFileName = file.name || 'solution.cpp';
+            const reader = new FileReader();
+            reader.onload = () => {
+                sourceEl.value = String(reader.result || '');
+                setStatus(`File "${selectedFileName}" dimuat.`, 'is-info');
+            };
+            reader.readAsText(file);
+        });
+
+        // Show detected C++ compiler label from sidebar form immediately if available
+        const initialSidebarForm = document.querySelector('#sidebar form.submitForm');
+        if (initialSidebarForm) {
+            const initialCpp = pickBestCppOption(initialSidebarForm.querySelector('select[name="programTypeId"]'));
+            if (initialCpp) {
+                langBadge.textContent = initialCpp.label;
+            }
+        }
+
+        submitBtn.addEventListener('click', async () => {
+            const sourceCode = sourceEl.value;
+            if (!sourceCode.trim()) {
+                setStatus('Kode masih kosong. Tempel kode C++ atau pilih file terlebih dahulu.', 'is-error');
+                return;
+            }
+
+            submitBtn.disabled = true;
+            setStatus('Menyiapkan form submit asli Codeforces...', 'is-info');
+
+            try {
+                // 1. Prioritas utama: gunakan form submit asli Codeforces di #sidebar
+                // Ini otomatis memakai csrf_token, action, ftaa, bfaa, dan _tta asli dari halaman
+                const sidebarForm = document.querySelector('#sidebar form.submitForm');
+                if (sidebarForm) {
+                    const selectEl = sidebarForm.querySelector('select[name="programTypeId"]');
+                    const fileInput = sidebarForm.querySelector('input[type="file"][name="sourceFile"]');
+                    const cppOption = pickBestCppOption(selectEl);
+
+                    if (!cppOption) {
+                        throw new Error('Opsi compiler C++ tidak ditemukan di form Codeforces.');
+                    }
+                    if (!fileInput) {
+                        throw new Error('Input sourceFile tidak ditemukan di form sidebar.');
+                    }
+
+                    selectEl.value = cppOption.id;
+                    selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+                    langBadge.textContent = cppOption.label;
+
+                    attachFileToInput(fileInput, sourceCode, selectedFileName);
+
+                    const ftaaInput = sidebarForm.querySelector('input[name="ftaa"]');
+                    const bfaaInput = sidebarForm.querySelector('input[name="bfaa"]');
+                    if (ftaaInput && !ftaaInput.value && window._ftaa) ftaaInput.value = window._ftaa;
+                    if (bfaaInput && !bfaaInput.value && window._bfaa) bfaaInput.value = window._bfaa;
+
+                    setStatus(`Mengirim dengan ${cppOption.label}...`, 'is-info');
+
+                    // Gunakan requestSubmit() atau klik tombol submit asli agar handler JS Codeforces ikut berjalan
+                    const realSubmitBtn = sidebarForm.querySelector('input[type="submit"], button[type="submit"]');
+                    if (realSubmitBtn) {
+                        realSubmitBtn.click();
+                    } else if (typeof sidebarForm.requestSubmit === 'function') {
+                        sidebarForm.requestSubmit();
+                    } else {
+                        sidebarForm.submit();
+                    }
+                    return;
+                }
+
+                // 2. Fallback: ambil form asli dari halaman /submit lalu submit secara native
+                const resp = await fetch(info.submitPageUrl, { credentials: 'include' });
+                const html = await resp.text();
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+
+                const remoteForm = doc.querySelector('form.submit-form') || doc.querySelector('form.submitForm');
+                if (!remoteForm) {
+                    throw new Error('Form submit tidak ditemukan. Pastikan kamu sudah login ke Codeforces.');
+                }
+
+                const selectEl = remoteForm.querySelector('select[name="programTypeId"]');
+                const cppOption = pickBestCppOption(selectEl);
+                if (!cppOption) {
+                    throw new Error('Opsi compiler C++ tidak ditemukan di halaman submit.');
+                }
+                langBadge.textContent = cppOption.label;
+
+                // Buat form native sementara dengan action dan hidden input asli dari halaman /submit
+                const hiddenForm = document.createElement('form');
+                hiddenForm.method = 'POST';
+                hiddenForm.enctype = 'multipart/form-data';
+                hiddenForm.style.display = 'none';
+
+                const rawAction = remoteForm.getAttribute('action') || info.submitPageUrl;
+                const actionUrl = new URL(rawAction, window.location.origin);
+                const csrfInput = remoteForm.querySelector('input[name="csrf_token"]');
+                if (csrfInput && csrfInput.value && !actionUrl.searchParams.has('csrf_token')) {
+                    actionUrl.searchParams.set('csrf_token', csrfInput.value);
+                }
+                hiddenForm.action = actionUrl.toString();
+
+                const addHidden = (name, value) => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = name;
+                    input.value = value;
+                    hiddenForm.appendChild(input);
+                };
+
+                // Salin seluruh hidden input asli
+                remoteForm.querySelectorAll('input[type="hidden"]').forEach(inp => {
+                    if (inp.name) {
+                        addHidden(inp.name, inp.value || '');
+                    }
+                });
+
+                if (info.mode === 'problemset') {
+                    addHidden('submittedProblemCode', info.problemCode);
+                } else {
+                    addHidden('submittedProblemIndex', info.problemIndex);
+                }
+                addHidden('programTypeId', cppOption.id);
+                addHidden('tabSize', '4');
+
+                const sourceField = document.createElement('textarea');
+                sourceField.name = 'source';
+                sourceField.value = sourceCode;
+                hiddenForm.appendChild(sourceField);
+
+                const fileField = document.createElement('input');
+                fileField.type = 'file';
+                fileField.name = 'sourceFile';
+                attachFileToInput(fileField, sourceCode, selectedFileName);
+                hiddenForm.appendChild(fileField);
+
+                document.body.appendChild(hiddenForm);
+                setStatus(`Mengirim dengan ${cppOption.label}...`, 'is-info');
+                hiddenForm.submit();
+            } catch (err) {
+                setStatus(err.message || 'Terjadi kesalahan saat submit.', 'is-error');
+                submitBtn.disabled = false;
+            }
+        });
+    }
+
+    const problemInfo = parseProblemInfo();
+    if (problemInfo) {
+        createQuickSubmitPanel(problemInfo);
+    }
+})();
